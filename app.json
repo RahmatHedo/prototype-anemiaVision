@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "First-mobileapp",
+    "name": "Anemia Vision",
     "slug": "First-mobileapp",
     "scheme": "anemiavision",
     "version": "1.0.0",
@@ -23,7 +23,15 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-router"
-    ]
+      "expo-router",
+      "expo-secure-store"
+    ],
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "6faebd4b-6137-4fcd-8218-68c744ba3992"
+      }
+    },
+    "owner": "r.edoooo"
   }
 }
