@@ -191,6 +191,7 @@ export default function KaderCameraScreen() {
         confidence: finalResult?.confidence ?? null,
         kategori: mapKategori(finalResult?.result),
         catatan: null,
+        answers: buildAnswers(),
         tanggalSkrining: formatTanggalInput(new Date()),
       });
       router.replace('/(kader)/riwayat');

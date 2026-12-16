@@ -1,6 +1,17 @@
 const optionalNumber = (value) =>
   value === null || value === undefined ? null : Number(value);
 
+const gejalaList = (value) => {
+  if (!value) return [];
+  if (Array.isArray(value)) return value;
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
 const userOut = (row) => ({
   id: Number(row.id),
   nama: row.nama,
@@ -55,6 +66,14 @@ const skriningOut = (row) => ({
   confidence: optionalNumber(row.confidence),
   kategori: row.kategori,
   catatan: row.catatan || '',
+  usia: Number(row.usia) || 0,
+  keteraturanMenstruasi: row.keteraturan_menstruasi || 'Tidak diisi',
+  durasiMenstruasi: Number(row.durasi_menstruasi) || 0,
+  pembalutPerHari: Number(row.pembalut_per_hari) || 0,
+  volumeMenstruasi: row.volume_menstruasi || 'Tidak diisi',
+  kepatuhanTtd: row.kepatuhan_ttd || 'Tidak diisi',
+  frekuensiMakan: row.frekuensi_makan || 'Tidak diisi',
+  gejala: gejalaList(row.gejala),
   tanggalSkrining: row.tanggal_skrining,
   namaSiswi: row.nama_siswi || null,
   namaKader: row.nama_kader || null,

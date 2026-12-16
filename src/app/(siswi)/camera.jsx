@@ -121,6 +121,7 @@ export default function SiswiCameraScreen() {
         confidence: Number(hasil?.confidence ?? 0),
         kategori: hasil?.result || 'normal',
         catatan: catatan.trim(),
+        answers: buildAnswers(),
         tanggalSkrining: new Date().toISOString(),
       };
       if (hb !== undefined) values.kadarHb = hb;

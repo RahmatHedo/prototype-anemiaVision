@@ -1,6 +1,13 @@
 const pool = require('../db/pool');
 const { skriningOut } = require('../db/mappers');
-const { KATEGORI } = require('../constants/roles');
+const {
+  KATEGORI,
+  KETERATURAN_MENSTRUASI,
+  VOLUME_MENSTRUASI,
+  KEPATUHAN_TTD,
+  FREKUENSI_MAKAN,
+  GEJALA,
+} = require('../constants/roles');
 
 const SKRINING_SELECT = `SELECT sk.*, u.nama AS nama_siswi, uk.nama AS nama_kader,
   ss.nomor_sesi, ss.tahun_ajaran
@@ -17,6 +24,57 @@ const toDatetime = (value) => {
     return value.replace('T', ' ').slice(0, 19);
   }
   return value;
+};
+
+const toCount = (value) => {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.min(Math.trunc(number), 255) : 0;
+};
+
+const toChoice = (value, allowed) => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return allowed.includes(text) ? text : 'Tidak diisi';
+};
+
+const toGejala = (value) => {
+  let list = value;
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      list = [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.filter((item) => GEJALA.includes(item)))];
+};
+
+const hitungUsia = (tanggalLahir, tanggal) => {
+  if (!tanggalLahir) return 0;
+  const lahir = new Date(tanggalLahir);
+  const saat = new Date(tanggal);
+  if (Number.isNaN(lahir.getTime()) || Number.isNaN(saat.getTime())) return 0;
+  let usia = saat.getFullYear() - lahir.getFullYear();
+  const selisihBulan = saat.getMonth() - lahir.getMonth();
+  if (selisihBulan < 0 || (selisihBulan === 0 && saat.getDate() < lahir.getDate())) {
+    usia -= 1;
+  }
+  return usia > 0 && usia < 120 ? usia : 0;
+};
+
+const buildJawaban = (answers, tanggalLahir, tanggalSkrining) => {
+  const a = answers && typeof answers === 'object' ? answers : {};
+  const usiaDariForm = toCount(a.usia ?? a.age);
+  return {
+    usia: usiaDariForm || hitungUsia(tanggalLahir, tanggalSkrining),
+    keteraturanMenstruasi: toChoice(a.keteraturanMenstruasi ?? a.menstrualRegularity, KETERATURAN_MENSTRUASI),
+    durasiMenstruasi: toCount(a.durasiMenstruasi ?? a.menstrualDuration),
+    pembalutPerHari: toCount(a.pembalutPerHari ?? a.padsPerDay),
+    volumeMenstruasi: toChoice(a.volumeMenstruasi ?? a.menstrualVolume, VOLUME_MENSTRUASI),
+    kepatuhanTtd: toChoice(a.kepatuhanTtd ?? a.ttdCompliance, KEPATUHAN_TTD),
+    frekuensiMakan: toChoice(a.frekuensiMakan ?? a.foodFrequency, FREKUENSI_MAKAN),
+    gejala: toGejala(a.gejala ?? a.symptoms),
+  };
 };
 
 const buildWhere = (req) => {
@@ -56,16 +114,21 @@ const find = async (req, res) => {
   return res.json({ skrining: rows.map(skriningOut) });
 };
 
-const findById = async (req, res) => {
-  const [rows] = await pool.execute(`${SKRINING_SELECT} WHERE sk.id = ?`, [req.params.id]);
+const sendById = async (id, user, res) => {
+  const [rows] = await pool.execute(`${SKRINING_SELECT} WHERE sk.id = ?`, [id]);
   if (rows.length === 0) {
-    return res.status(404).json({ error: `Skrining ${req.params.id} tidak ditemukan` });
+    return res.status(404).json({ error: `Skrining ${id} tidak ditemukan` });
   }
-  if (req.user.role === 'siswi' && rows[0].siswi_id !== req.user.siswiId) {
+  if (!user) {
+    return res.status(401).json({ error: 'Autentikasi wajib' });
+  }
+  if (user.role === 'siswi' && rows[0].siswi_id !== user.siswiId) {
     return res.status(403).json({ error: 'Anda hanya dapat melihat skrining sendiri' });
   }
   return res.json({ skrining: skriningOut(rows[0]) });
 };
+
+const findById = async (req, res) => sendById(req.params.id, req.user, res);
 
 const add = async (req, res) => {
   const b = req.body || {};
@@ -73,6 +136,7 @@ const add = async (req, res) => {
   const jenis = role === 'siswi' ? 'mandiri' : String(b.jenis || 'kader');
   const siswiId = role === 'siswi' ? req.user.siswiId : Number(b.siswiId || b.siswi_id);
   const kategori = String(b.kategori || '');
+  const tanggalSkrining = toDatetime(b.tanggalSkrining);
 
   if (!['mandiri', 'kader'].includes(jenis)) {
     return res.status(400).json({ error: 'Jenis skrining tidak valid' });
@@ -81,10 +145,11 @@ const add = async (req, res) => {
     return res.status(400).json({ error: 'Siswi dan kategori hasil wajib diisi' });
   }
 
-  const [siswaRows] = await pool.execute('SELECT id FROM siswi WHERE id = ?', [siswiId]);
+  const [siswaRows] = await pool.execute('SELECT id, tanggal_lahir FROM siswi WHERE id = ?', [siswiId]);
   if (siswaRows.length === 0) {
     return res.status(400).json({ error: 'Siswi tidak ditemukan' });
   }
+  const jawaban = buildJawaban(b.answers, siswaRows[0].tanggal_lahir, tanggalSkrining);
 
   let sesiId = null;
   let kaderId = null;
@@ -103,8 +168,10 @@ const add = async (req, res) => {
 
   const [result] = await pool.execute(
     `INSERT INTO skrining (siswi_id, jenis, sesi_id, kader_id, foto_url, kadar_hb,
-      confidence, kategori, catatan, tanggal_skrining)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      confidence, kategori, catatan, usia, keteraturan_menstruasi, durasi_menstruasi,
+      pembalut_per_hari, volume_menstruasi, kepatuhan_ttd, frekuensi_makan, gejala,
+      tanggal_skrining)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       siswiId,
       jenis,
@@ -119,10 +186,18 @@ const add = async (req, res) => {
         : Number(b.confidence),
       kategori,
       b.catatan ? String(b.catatan) : null,
-      toDatetime(b.tanggalSkrining),
+      jawaban.usia,
+      jawaban.keteraturanMenstruasi,
+      jawaban.durasiMenstruasi,
+      jawaban.pembalutPerHari,
+      jawaban.volumeMenstruasi,
+      jawaban.kepatuhanTtd,
+      jawaban.frekuensiMakan,
+      JSON.stringify(jawaban.gejala),
+      tanggalSkrining,
     ]
   );
-  return findById({ params: { id: result.insertId } }, res);
+  return sendById(result.insertId, req.user, res);
 };
 
 const update = async (req, res) => {
@@ -152,7 +227,7 @@ const update = async (req, res) => {
       req.params.id,
     ]
   );
-  return findById({ params: { id: req.params.id } }, res);
+  return sendById(req.params.id, req.user, res);
 };
 
 const remove = async (req, res) => {
