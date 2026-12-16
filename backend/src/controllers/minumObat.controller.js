@@ -8,16 +8,21 @@ const SELECT = `SELECT m.*, u.nama AS nama_siswi, p.jumlah_tablet
   JOIN users u ON u.id = s.user_id
   LEFT JOIN pemberian_obat p ON p.id = m.pemberian_id`;
 
-const findById = async (req, res) => {
-  const [rows] = await pool.execute(`${SELECT} WHERE m.id = ?`, [req.params.id]);
+const sendById = async (id, user, res) => {
+  const [rows] = await pool.execute(`${SELECT} WHERE m.id = ?`, [id]);
   if (rows.length === 0) {
-    return res.status(404).json({ error: `Catatan minum obat ${req.params.id} tidak ditemukan` });
+    return res.status(404).json({ error: `Catatan minum obat ${id} tidak ditemukan` });
   }
-  if (req.user.role === 'siswi' && rows[0].siswi_id !== req.user.siswiId) {
+  if (!user) {
+    return res.status(401).json({ error: 'Autentikasi wajib' });
+  }
+  if (user.role === 'siswi' && rows[0].siswi_id !== user.siswiId) {
     return res.status(403).json({ error: 'Anda hanya dapat melihat data sendiri' });
   }
   return res.json({ minum: minumOut(rows[0]) });
 };
+
+const findById = async (req, res) => sendById(req.params.id, req.user, res);
 
 const find = async (req, res) => {
   const clauses = [];
@@ -79,7 +84,7 @@ const add = async (req, res) => {
       b.catatan ? String(b.catatan) : null,
     ]
   );
-  return findById({ params: { id: result.insertId } }, res);
+  return sendById(result.insertId, req.user, res);
 };
 
 const update = async (req, res) => {
@@ -104,7 +109,7 @@ const update = async (req, res) => {
     `UPDATE minum_obat SET tanggal_minum = ?, status = ?, catatan = ? WHERE id = ?`,
     [field('tanggalMinum', current.tanggal_minum), status, field('catatan', current.catatan), req.params.id]
   );
-  return findById({ params: { id: req.params.id } }, res);
+  return sendById(req.params.id, req.user, res);
 };
 
 const remove = async (req, res) => {
